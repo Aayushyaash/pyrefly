@@ -5859,8 +5859,8 @@ The value.
 ---
 Greets.  
   
-Args:  
-&nbsp;&nbsp;&nbsp;&nbsp;name: The name.
+**Args:**  
+- **`name`**: The name.
 
 7 | alias(name="x")
            ^
