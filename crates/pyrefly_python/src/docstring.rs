@@ -1810,4 +1810,103 @@ result : str
         // `DocRanges` is stored for every export and class field.
         assert_eq!(size_of::<DocRanges>(), 16);
     }
+
+    #[test]
+    fn test_docstring_google_style_sections() {
+        let docstring = r#""""Summary line.
+
+    Args:
+        x (int): The first parameter
+            with a continuation line containing: colons.
+        y (Literal["a:b"], optional): Parameter with colon in type.
+        *args: Positional arguments.
+        **kwargs: Keyword arguments.
+        self.attr (str): Dotted attribute name.
+        α: Unicode name without type.
+
+    Returns:
+        dict[str, int]: A mapping of results.
+
+    Raises:
+        ValueError: If x is negative.
+
+    Examples:
+        >>> add(1, 2)
+        3
+
+    Trailing paragraph outside section.
+    """"#;
+        assert_eq!(
+            Docstring::clean(docstring).replace("  \n", "\n"),
+            r#"Summary line.
+
+**Args:**
+- **`x`** (`int`): The first parameter
+  with a continuation line containing: colons.
+- **`y`** (`Literal["a:b"], optional`): Parameter with colon in type.
+- **`*args`**: Positional arguments.
+- **`**kwargs`**: Keyword arguments.
+- **`self.attr`** (`str`): Dotted attribute name.
+- **`α`**: Unicode name without type.
+
+**Returns:**
+- **`dict[str, int]`**: A mapping of results.
+
+**Raises:**
+- **`ValueError`**: If x is negative.
+
+**Examples:**
+```python
+>>> add(1, 2)
+```
+3
+
+Trailing paragraph outside section.
+"#
+        );
+    }
+
+    #[test]
+    fn test_docstring_google_prose_and_urls_not_misparsed() {
+        let docstring = r#""""
+    Returns:
+        A dict with keys: a, b.
+        See https://example.com for details.
+
+    Note:
+        First line
+            Indented sub-line
+    """"#;
+        assert_eq!(
+            Docstring::clean(docstring).replace("  \n", "\n"),
+            r#"
+**Returns:**
+A dict with keys: a, b.
+See https://example.com for details.
+
+**Note:**
+First line
+&nbsp;&nbsp;&nbsp;&nbsp;Indented sub-line
+"#
+        );
+    }
+
+    #[test]
+    fn test_docstring_google_complex_return_types() {
+        let docstring = r#""""
+    Returns:
+        Literal["a", "b"]: A literal choice.
+        Annotated[int, "meta"]: An annotated int.
+        (int, str) -> bool: A callable signature.
+    """"#;
+        assert_eq!(
+            Docstring::clean(docstring).replace("  \n", "\n"),
+            r#"
+**Returns:**
+- **`Literal["a", "b"]`**: A literal choice.
+- **`Annotated[int, "meta"]`**: An annotated int.
+- **`(int, str) -> bool`**: A callable signature.
+"#
+        );
+    }
 }
