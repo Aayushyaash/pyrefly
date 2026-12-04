@@ -1824,14 +1824,14 @@ alias()
 - (x: int) -> int
   Implementation.  
   
-Args:  
-&nbsp;&nbsp;&nbsp;&nbsp;x: The value.
+**Args:**  
+- **`x`**: The value.
   - x: int: The value.
 - (x: str) -> str
   Implementation.  
   
-Args:  
-&nbsp;&nbsp;&nbsp;&nbsp;x: The value.
+**Args:**  
+- **`x`**: The value.
   - x: str: The value.
 
 8 | renamed()
@@ -1848,8 +1848,8 @@ Args:
 - def greet(name: str) -> None: ...
   Greets.  
   
-Args:  
-&nbsp;&nbsp;&nbsp;&nbsp;name: The name.
+**Args:**  
+- **`name`**: The name.
   - name: str: The name.
 "#
         .trim(),

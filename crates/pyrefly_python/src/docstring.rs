@@ -183,6 +183,7 @@ struct DocstringRenderState {
     code_block_indent: usize,
     literal_block_marker_indent: usize,
     fence_backticks: usize,
+    google_section: Option<GoogleSectionState>,
 }
 
 impl DocstringRenderState {
@@ -196,6 +197,7 @@ impl DocstringRenderState {
             code_block_indent: 0,
             literal_block_marker_indent: 0,
             fence_backticks: 0,
+            google_section: None,
         }
     }
 
@@ -218,6 +220,13 @@ impl DocstringRenderState {
             return;
         }
 
+        if let Some(sec) = self.google_section
+            && !is_blank
+            && raw_leading_spaces <= sec.section_indent
+        {
+            self.google_section = None;
+        }
+
         if self.maybe_start_code_block(
             is_blank,
             is_doctest_prompt,
@@ -226,6 +235,53 @@ impl DocstringRenderState {
             &current,
             saw_literal_marker,
         ) {
+            return;
+        }
+
+        if !saw_literal_marker
+            && !is_blank
+            && let Some((header, kind)) = parse_google_section_header(trimmed_start)
+        {
+            self.google_section = Some(GoogleSectionState {
+                kind,
+                section_indent: raw_leading_spaces,
+                body_indent: None,
+                in_field_entry: false,
+            });
+            self.output.push(format!("**{header}:**"));
+            return;
+        }
+
+        if let Some(sec) = &mut self.google_section {
+            if is_blank {
+                self.output.push(String::new());
+                return;
+            }
+            let body_indent = *sec.body_indent.get_or_insert(raw_leading_spaces);
+            let rel_body_indent = body_indent.saturating_sub(if is_first { 0 } else { min_indent });
+            match sec.kind {
+                GoogleSectionKind::Prose => {
+                    let dedented = strip_leading_spaces(&current, rel_body_indent);
+                    self.output
+                        .push(format_non_code_line(dedented, is_doctest_prompt));
+                }
+                GoogleSectionKind::Fields | GoogleSectionKind::Returns => {
+                    let is_new_entry = raw_leading_spaces <= body_indent;
+                    if is_new_entry
+                        && let Some(entry) = parse_google_field_entry(trimmed_start, sec.kind)
+                    {
+                        sec.in_field_entry = true;
+                        self.output.push(format_google_field_entry(&entry));
+                    } else if sec.in_field_entry && raw_leading_spaces > body_indent {
+                        self.output.push(format!("  {trimmed_start}"));
+                    } else {
+                        sec.in_field_entry = false;
+                        let dedented = strip_leading_spaces(&current, rel_body_indent);
+                        self.output
+                            .push(format_non_code_line(dedented, is_doctest_prompt));
+                    }
+                }
+            }
             return;
         }
 
@@ -368,6 +424,135 @@ impl DocstringRenderState {
         // Note: markdown doesn't break on just `\n`
         self.output.join("  \n")
     }
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum GoogleSectionKind {
+    Fields,
+    Returns,
+    Prose,
+}
+
+#[derive(Copy, Clone, Debug)]
+struct GoogleSectionState {
+    kind: GoogleSectionKind,
+    section_indent: usize,
+    body_indent: Option<usize>,
+    in_field_entry: bool,
+}
+
+struct GoogleFieldEntry<'a> {
+    name: &'a str,
+    ty: Option<&'a str>,
+    desc: &'a str,
+}
+
+fn classify_google_section(header: &str) -> Option<GoogleSectionKind> {
+    if is_google_section(header) {
+        return Some(GoogleSectionKind::Fields);
+    }
+    match header {
+        "Other Parameters" | "Attributes" | "Receives" | "Raises" | "Warns" => {
+            Some(GoogleSectionKind::Fields)
+        }
+        "Returns" | "Return" | "Yields" | "Yield" => Some(GoogleSectionKind::Returns),
+        "Example" | "Examples" | "Note" | "Notes" | "Warning" | "Warnings" | "Attention"
+        | "Caution" | "Danger" | "Error" | "Hint" | "Important" | "Tip" | "References"
+        | "See Also" | "Todo" => Some(GoogleSectionKind::Prose),
+        _ => None,
+    }
+}
+
+fn parse_google_section_header(trimmed: &str) -> Option<(&str, GoogleSectionKind)> {
+    let header = trimmed.trim_end().strip_suffix(':')?;
+    let kind = classify_google_section(header)?;
+    Some((header, kind))
+}
+
+fn find_top_level_colon(line: &str) -> Option<usize> {
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    for (idx, ch) in line.char_indices() {
+        match ch {
+            '(' => paren_depth += 1,
+            ')' => paren_depth = paren_depth.saturating_sub(1),
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            ':' if paren_depth == 0 && bracket_depth == 0 => return Some(idx),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_valid_google_field_name(name: &str) -> bool {
+    let rest = name
+        .strip_prefix("**")
+        .or_else(|| name.strip_prefix('*'))
+        .unwrap_or(name);
+    !rest.is_empty()
+        && rest
+            .split('.')
+            .all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_alphanumeric() || c == '_'))
+}
+
+fn is_valid_google_return_type(head: &str) -> bool {
+    !head.is_empty()
+        && (!head.contains(char::is_whitespace)
+            || ((head.contains(['[', '|']) || head.contains("->"))
+                && head
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "_.[](|),*\"':-> ".contains(c))))
+}
+
+fn parse_google_field_entry(line: &str, kind: GoogleSectionKind) -> Option<GoogleFieldEntry<'_>> {
+    let colon_idx = find_top_level_colon(line)?;
+    let raw_desc = &line[colon_idx + 1..];
+    if !raw_desc.is_empty() && !raw_desc.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let header = line[..colon_idx].trim();
+    let desc = raw_desc.trim_start();
+    if header.is_empty() {
+        return None;
+    }
+
+    if let Some(open_paren) = header.find('(')
+        && header.ends_with(')')
+    {
+        let name = header[..open_paren].trim();
+        let ty = header[open_paren + 1..header.len() - 1].trim();
+        if is_valid_google_field_name(name) && !ty.is_empty() {
+            return Some(GoogleFieldEntry {
+                name,
+                ty: Some(ty),
+                desc,
+            });
+        }
+    }
+
+    let valid_head = match kind {
+        GoogleSectionKind::Fields => is_valid_google_field_name(header),
+        GoogleSectionKind::Returns => is_valid_google_return_type(header),
+        GoogleSectionKind::Prose => false,
+    };
+    valid_head.then_some(GoogleFieldEntry {
+        name: header,
+        ty: None,
+        desc,
+    })
+}
+
+fn format_google_field_entry(entry: &GoogleFieldEntry<'_>) -> String {
+    let mut out = match entry.ty {
+        Some(ty) => format!("- **`{}`** (`{ty}`):", entry.name),
+        None => format!("- **`{}`**:", entry.name),
+    };
+    if !entry.desc.is_empty() {
+        out.push(' ');
+        out.push_str(entry.desc);
+    }
+    out
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1227,7 +1412,7 @@ test = Test(
         assert_eq!(
             Docstring::clean(docstring).replace("  \n", "\n"),
             r#"
-Examples:
+**Examples:**
 ```python
 test = Test(
     name = "Test"
