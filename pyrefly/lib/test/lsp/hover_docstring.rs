@@ -382,3 +382,90 @@ Docstring Result: `Test docstring`
         report.trim(),
     );
 }
+
+#[test]
+fn google_style_docstring_test() {
+    let code = r#"
+def greet(name: str, formal: bool = False) -> str:
+    """Greet someone.
+
+    Args:
+        name (str): The person's name.
+        formal (bool, optional): Use a formal greeting.
+
+    Returns:
+        str: The greeting message.
+    """
+    return name
+
+greet("world")
+# ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], test_report_factory(code));
+    assert_eq!(
+        r#"
+# main.py
+14 | greet("world")
+       ^
+Docstring Result: `Greet someone.  
+  
+**Args:**  
+- **`name`** (`str`): The person's name.  
+- **`formal`** (`bool, optional`): Use a formal greeting.  
+  
+**Returns:**  
+- **`str`**: The greeting message.  
+`
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+#[test]
+fn google_style_class_and_raises_docstring_test() {
+    let code = r#"
+class Config:
+    """Application configuration.
+
+    Attributes:
+        host (str): Server hostname
+            or IP address.
+        port (int): Listening port.
+
+    Raises:
+        ValueError: If configuration is invalid.
+
+    Examples:
+        >>> Config()
+    """
+
+Config
+# ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], test_report_factory(code));
+    assert_eq!(
+        r#"
+# main.py
+17 | Config
+       ^
+Docstring Result: `Application configuration.  
+  
+**Attributes:**  
+- **`host`** (`str`): Server hostname  
+  or IP address.  
+- **`port`** (`int`): Listening port.  
+  
+**Raises:**  
+- **`ValueError`**: If configuration is invalid.  
+  
+**Examples:**  
+```python  
+>>> Config()  
+  
+````
+"#
+        .trim(),
+        report.trim(),
+    );
+}
